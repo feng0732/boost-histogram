@@ -203,6 +203,10 @@ auto register_histogram(py::module& m, const char* name, const char* desc) {
 
         .def("fill", &fill<histogram_t>)
 
+        // Fast path for all-scalar fills and 1D numeric array fills; returns
+        // False when the generic ``fill`` must handle the call.
+        .def("_fill_fast", &fill_fast<histogram_t>)
+
         .def(make_pickle<histogram_t>())
 
         ;

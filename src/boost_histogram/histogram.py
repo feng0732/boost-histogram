@@ -844,6 +844,31 @@ class Histogram(typing.Generic[S]):
             available threads (usually two per core).
         """
 
+        # Fast path: single-threaded fills without a sample go through a
+        # dedicated C++ entry point that skips generic argument casting and
+        # variant bookkeeping. The C++ side returns False for anything it does
+        # not optimize, in which case we fall through to the generic path.
+        if (
+            (threads is None or threads == 1)
+            and sample is None
+            and hasattr(self._hist, "_fill_fast")
+        ):
+            kwargs: dict[str, Any] = {}
+            if weight is not None:
+                kwargs["weight"] = weight
+            if self._hist._fill_fast(*args, **kwargs):
+                if (
+                    weight is not None
+                    and self._hist._storage_type
+                    not in {
+                        _core.storage.weight,
+                        _core.storage.mean,
+                        _core.storage.weighted_mean,
+                    }
+                ):
+                    self._variance_known = False
+                return self
+
         if self._hist._storage_type is _core.storage.mean:
             mean_storage_sample_check(sample)
 

@@ -132,6 +132,92 @@ def test_fill_int_with_float_array_1d():
         h.fill([-0.3, 0.3])
 
 
+@pytest.mark.parametrize(
+    "array",
+    [
+        np.array([2**31], dtype=np.int64),
+        np.array([-(2**31) - 1], dtype=np.int64),
+        np.array([2**63 - 1], dtype=np.int64),
+        np.array([2**32 + 3], dtype=np.int64),
+        np.array([2**32], dtype=np.uint64),
+        np.array([3_000_000_000], dtype=np.uint32),
+    ],
+)
+def test_fill_int_array_out_of_range_raises(array):
+    # Values outside the C int range of the integer axis must be rejected
+    # explicitly instead of silently truncating/wrapping into a wrong bin.
+    h = bh.Histogram(bh.axis.Integer(0, 10))
+    with pytest.raises(OverflowError):
+        h.fill(array)
+    # A rejected fill must leave the histogram untouched.
+    assert h.sum(flow=True) == 0
+
+
+def test_fill_int_wide_dtype_in_range():
+    # Wide dtypes whose values do fit keep working and land in the right bin.
+    for dtype in (np.int64, np.uint32, np.uint64):
+        h = bh.Histogram(bh.axis.Integer(0, 10))
+        h.fill(np.array([0, 5, 9], dtype=dtype))
+        assert h.view().tolist() == [1, 0, 0, 0, 0, 1, 0, 0, 0, 1]
+
+
+def test_fill_fast_path_matches_generic_path():
+    rng = np.random.default_rng(0)
+    data = rng.integers(-3, 13, size=500).astype(np.int64)
+    storages = (
+        bh.storage.Int64,
+        bh.storage.Double,
+        bh.storage.Unlimited,
+        bh.storage.Weight,
+        bh.storage.AtomicInt64,
+    )
+    for storage in storages:
+        fast = bh.Histogram(bh.axis.Integer(0, 10), storage=storage())
+        generic = bh.Histogram(bh.axis.Integer(0, 10), storage=storage())
+        for value in (-5, 0, 3, 9, 10):
+            assert fast._hist._fill_fast(value)
+            generic._hist.fill(value)
+        assert fast._hist._fill_fast(data)
+        generic._hist.fill(data)
+        assert fast._hist._fill_fast(3, weight=2.5)
+        generic._hist.fill(3, weight=2.5)
+        assert fast._hist._fill_fast(data, weight=0.5)
+        generic._hist.fill(data, weight=0.5)
+        assert_array_equal(fast.view(flow=True), generic.view(flow=True))
+
+
+def test_fill_fast_falls_back_for_unsupported_cases():
+    # Non-inclusive axes decline the array fast path but public fill still works.
+    rng = np.random.default_rng(1)
+    data = rng.integers(-3, 13, size=100)
+    noflow = bh.Histogram(
+        bh.axis.Integer(0, 10, underflow=False, overflow=False)
+    )
+    assert noflow._hist._fill_fast(data) is False
+    noflow.fill(data)  # must not raise; generic path handles it
+
+    # Growing axes always use the generic path.
+    growing = bh.Histogram(bh.axis.Integer(0, 10, growth=True))
+    assert growing._hist._fill_fast(5) is False
+    growing.fill(5)
+    assert growing.sum() == 1
+
+    # Unknown kwargs fall through so the generic path raises the TypeError.
+    h = bh.Histogram(bh.axis.Integer(0, 10))
+    with pytest.raises(TypeError):
+        h.fill(1, bogus_kwarg=2)
+
+
+def test_fill_fast_string_scalar_matches_generic():
+    # String category scalars are linearized on the fast path too.
+    fast = bh.Histogram(bh.axis.StrCategory(["a", "b", "c"]))
+    generic = bh.Histogram(bh.axis.StrCategory(["a", "b", "c"]))
+    for value in ("a", "c", "a", "zzz"):  # last one lands in the overflow bin
+        assert fast._hist._fill_fast(value) is True
+        generic._hist.fill(value)
+    assert_array_equal(fast.view(flow=True), generic.view(flow=True))
+
+
 def test_fill_1d(flow):
     h = bh.Histogram(bh.axis.Regular(3, -1, 2, underflow=flow, overflow=flow))
     with pytest.raises(ValueError):
