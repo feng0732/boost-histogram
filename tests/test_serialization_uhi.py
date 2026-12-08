@@ -301,6 +301,79 @@ def test_round_trip_weighted_mean() -> None:
     assert np.asarray(h) == pytest.approx(h2)
 
 
+@pytest.mark.parametrize(
+    "storage",
+    [
+        pytest.param(bh.storage.Mean, id="mean"),
+        pytest.param(bh.storage.WeightedMean, id="weighted_mean"),
+    ],
+)
+@pytest.mark.parametrize("n_entries", [0, 1, 2, 3])
+def test_round_trip_profile_continues_after_fill(
+    storage: bh.storage.Storage, n_entries: int
+) -> None:
+    """A profile that travels through the exchange format must keep accumulating
+    identically to one that was filled directly.
+
+    Bins with fewer than two entries have an undefined (NaN) sample variance
+    while their internal sum of squared deltas is exactly zero. The exchange
+    format only carries the computed variance, so reloading must restore that
+    zero rather than poison the accumulator with NaN.
+    """
+
+    def fill(h: bh.Histogram, n: int, offset: float = 0.0) -> None:
+        weight = None if storage is bh.storage.Mean else [2.0] * n
+        h.fill([0.5] * n, sample=[float(i) + offset for i in range(n)], weight=weight)
+
+    h = bh.Histogram(bh.axis.Regular(3, 0, 3), storage=storage())
+    fill(h, n_entries)
+
+    data = to_uhi(h)
+    reloaded = from_uhi(data)
+
+    # Continue filling both the reloaded and a directly-filled reference.
+    reloaded.fill(
+        [0.5],
+        sample=[7.0],
+        weight=None if storage is bh.storage.Mean else [2.0],
+    )
+    reference = bh.Histogram(bh.axis.Regular(3, 0, 3), storage=storage())
+    fill(reference, n_entries)
+    fill(reference, 1, offset=7.0)
+
+    assert reloaded[0] == reference[0]
+    # Relative agreement with a direct fill of all samples.
+    for field in reference.view(flow=True).dtype.names:
+        np.testing.assert_allclose(
+            reloaded.view(flow=True)[field],
+            reference.view(flow=True)[field],
+            rtol=1e-12,
+            atol=0,
+            equal_nan=True,
+        )
+
+    # Merging the reloaded histogram with more data must match a direct fill too.
+    extra = bh.Histogram(bh.axis.Regular(3, 0, 3), storage=storage())
+    fill(extra, 2, offset=5.0)
+    merged = reloaded + extra
+
+    direct = bh.Histogram(bh.axis.Regular(3, 0, 3), storage=storage())
+    fill(direct, n_entries)
+    fill(direct, 1, offset=7.0)
+    fill(direct, 2, offset=5.0)
+
+    # Accumulation order differs between merging and a single fill, so compare
+    # with a small relative tolerance rather than bit-exactly.
+    for field in direct.view(flow=True).dtype.names:
+        np.testing.assert_allclose(
+            merged.view(flow=True)[field],
+            direct.view(flow=True)[field],
+            rtol=1e-12,
+            atol=0,
+            equal_nan=True,
+        )
+
+
 def test_uhi_wrapper():
     h = bh.Histogram(
         bh.axis.IntCategory([1, 2, 3]),

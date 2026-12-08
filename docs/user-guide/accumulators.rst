@@ -171,6 +171,13 @@ variances. ``MeanView`` and ``WeightedMeanView`` combine two views by merging th
 (the same parallel merge used by the C++ ``operator+=``), and support scaling by a scalar; subtraction
 and scalar addition are undefined for means.
 
+For a mean-like accumulator the sample variance is *undefined* (NaN) in a cell with fewer than two
+entries (weighted: when the effective count is not above one), while the internal sum of squared
+deltas is exactly zero. When such a cell is written back through a stacked array (or reloaded from
+the exchange format), that undefined variance is converted back to the correct zero, so filling or
+merging the histogram afterwards produces the same result as filling all samples in one go. Genuine
+NaN variances (a defined cell whose state was explicitly set to NaN) are preserved.
+
 .. note::
 
    Like all NumPy structured arrays, **fancy indexing (boolean masks, integer arrays) returns a

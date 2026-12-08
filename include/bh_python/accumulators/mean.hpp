@@ -14,6 +14,7 @@
 #include <boost/core/nvp.hpp>
 #include <boost/histogram/weight.hpp>
 
+#include <cmath>
 #include <limits>
 
 namespace accumulators {
@@ -35,7 +36,19 @@ struct mean {
          const value_type& variance) noexcept
         : count(n)
         , value(mean)
-        , _sum_of_deltas_squared(variance * (n - 1)) {}
+        , _sum_of_deltas_squared(variance * (n - 1)) {
+        // ``variance()`` is undefined when count <= 1: it divides by (n - 1),
+        // which is non-positive there. For any real sample the internal sum of
+        // squared deltas is then exactly zero, so the computed variance is NaN
+        // (0 / 0) or, for a tiny positive floating-point residue over an
+        // exactly-zero denominator, +/-inf. Multiplying such a non-finite value
+        // back in poisons the accumulator (inf * 0 == NaN), so restore the
+        // correct zero. Undefined statistics remain undefined (variance() still
+        // reports NaN for count <= 1), finite inputs -- including exotic
+        // hand-built ones -- keep the original formula unchanged.
+        if(n <= 1 && !std::isfinite(variance))
+            _sum_of_deltas_squared = value_type(0);
+    }
 
     mean(const value_type& sum,
          const value_type& mean,

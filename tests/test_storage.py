@@ -228,6 +228,107 @@ def test_modify_weights_by_view():
     assert hist.view().value[1] == pytest.approx(2)
 
 
+# A profile bin with fewer than two entries has an *undefined* sample variance
+# (NaN), while its internal sum of squared deltas is exactly zero. Writing the
+# computed variance back through a view must not turn that zero into NaN, or a
+# later fill/merge would propagate NaN into an otherwise well-defined variance.
+def _assert_view_close(actual, expected):
+    for field in expected.dtype.names:
+        np.testing.assert_allclose(
+            actual[field], expected[field], rtol=1e-12, atol=0, equal_nan=True
+        )
+
+
+@pytest.mark.parametrize("storage", [bh.storage.Mean, bh.storage.WeightedMean])
+@pytest.mark.parametrize("n_entries", [0, 1, 2, 3])
+def test_profile_view_writeback_preserves_continuation(storage, n_entries):
+    def fill(h, n, offset=0.0):
+        samples = [float(i) + offset for i in range(n)]
+        weight = None if storage is bh.storage.Mean else [2.0] * n
+        h.fill([0.5] * n, sample=samples, weight=weight)
+
+    h = bh.Histogram(bh.axis.Regular(3, 0, 3), storage=storage())
+    fill(h, n_entries)
+
+    view = h.view(flow=True)
+    if storage is bh.storage.Mean:
+        stacked = np.stack([view.count, view.value, view.variance], axis=-1)
+    else:
+        stacked = np.stack(
+            [
+                view.sum_of_weights,
+                view.sum_of_weights_squared,
+                view.value,
+                view.variance,
+            ],
+            axis=-1,
+        )
+
+    copy = bh.Histogram(bh.axis.Regular(3, 0, 3), storage=storage())
+    copy[...] = stacked
+
+    # The written-back internal state must survive a further fill unchanged.
+    fill(copy, 1, offset=7.0)
+
+    reference = bh.Histogram(bh.axis.Regular(3, 0, 3), storage=storage())
+    fill(reference, n_entries)
+    fill(reference, 1, offset=7.0)
+
+    _assert_view_close(copy.view(flow=True), reference.view(flow=True))
+
+    # Merging the written-back histogram must also match a direct fill. Empty
+    # cells contribute nothing, so a NaN variance there cannot corrupt the
+    # result. (Accumulation order differs, so compare with a small relative
+    # tolerance rather than bit-exactly.)
+    merged = copy + reference
+    direct = bh.Histogram(bh.axis.Regular(3, 0, 3), storage=storage())
+    fill(direct, n_entries)
+    fill(direct, 1, offset=7.0)
+    fill(direct, n_entries)
+    fill(direct, 1, offset=7.0)
+    _assert_view_close(merged.view(flow=True), direct.view(flow=True))
+
+
+def test_profile_accumulator_undefined_variance_preserved():
+    # Undefined statistics keep their original meaning: a count <= 1 cell still
+    # reports an undefined (NaN) variance, and an explicit NaN variance in a
+    # cell with a defined denominator is still propagated.
+    single = bh.Histogram(bh.axis.Regular(2, 0, 2), storage=bh.storage.Mean())
+    single.fill([0.5], sample=[3.0])
+    assert math.isnan(single[0].variance)
+    assert single[0]._sum_of_deltas_squared == 0.0
+
+    mean = bh.accumulators.Mean(3, 2.0, float("nan"))
+    assert math.isnan(mean.variance)
+    assert math.isnan(mean._sum_of_deltas_squared)
+
+    weighted = bh.Histogram(bh.axis.Regular(2, 0, 2), storage=bh.storage.WeightedMean())
+    weighted.fill([0.5], sample=[3.0], weight=[1.0])
+    assert math.isnan(weighted[0].variance)
+    assert weighted[0]._sum_of_weighted_deltas_squared == 0.0
+
+    wmean = bh.accumulators.WeightedMean(2.0, 2.0, 5.0, float("nan"))
+    assert math.isnan(wmean.variance)
+    assert math.isnan(wmean._sum_of_weighted_deltas_squared)
+
+
+def test_profile_degenerate_variance_not_poisoning():
+    # A weighted-mean cell filled once can report a computed variance of +inf
+    # (a ~1e-16 floating-point residue over an exactly-zero denominator). That
+    # single-entry cell's true internal sum of weighted squared deltas is zero,
+    # so writing back/reloading an infinite variance must yield zero, not NaN.
+    one = bh.accumulators.WeightedMean(2.0, 4.0, 5.0, float("inf"))  # wsum2 == wsum**2
+    assert one._sum_of_weighted_deltas_squared == 0.0
+    assert math.isnan(one.variance)  # still undefined (denominator is zero)
+
+    # An explicit infinite variance in a cell with a positive denominator stays
+    # infinite -- only the undefined case is normalized.
+    defined = bh.accumulators.WeightedMean(
+        2.0, 3.0, 5.0, float("inf")
+    )  # wsum2 < wsum**2
+    assert math.isinf(defined._sum_of_weighted_deltas_squared)
+
+
 # Issue #531
 def test_summing_mean_storage():
     np.random.seed(42)

@@ -15,6 +15,7 @@
 #include <boost/core/nvp.hpp>
 #include <boost/histogram/weight.hpp>
 
+#include <cmath>
 #include <limits>
 
 namespace accumulators {
@@ -41,6 +42,20 @@ struct weighted_mean {
         , value(mean)
         , _sum_of_weighted_deltas_squared(
               variance * (sum_of_weights - (sum_of_weights_squared / sum_of_weights))) {
+        // ``variance()`` is undefined when the denominator
+        // ``wsum - wsum2 / wsum`` is not positive, which includes the empty cell
+        // (wsum == 0, where the ratio itself is NaN) and a single-entry cell
+        // (wsum2 == wsum**2). In those cells the internal sum of weighted
+        // squared deltas is exactly zero up to floating-point rounding, so the
+        // computed variance is NaN (0 / 0) or +/-inf (a tiny positive residue
+        // over an exactly-zero denominator). Multiplying such a non-finite value
+        // back in poisons the accumulator (inf * 0 == NaN), so restore the
+        // correct zero. Undefined statistics remain undefined, finite inputs --
+        // including exotic hand-built ones -- keep the original formula.
+        const value_type denom
+            = sum_of_weights - (sum_of_weights_squared / sum_of_weights);
+        if(!std::isfinite(variance) && !(denom > 0))
+            _sum_of_weighted_deltas_squared = value_type(0);
     }
 
     weighted_mean(const value_type& wsum,
