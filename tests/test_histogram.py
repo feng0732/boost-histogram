@@ -1746,3 +1746,62 @@ import boost_histogram
     )
     assert result.returncode != 0
     assert "Did you forget to compile boost-histogram?" in result.stderr
+
+
+def test_histogram_equality_semantics(flow):
+    # The fast comparison path must preserve every equality relationship that
+    # the underlying C++ objects define, including NaN and signed zeros.
+    base = bh.Histogram(
+        bh.axis.Regular(4, 0, 1, underflow=flow, overflow=flow),
+        storage=bh.storage.Double(),
+    )
+    base.view()[:] = [1.0, 2.0, 3.0, 4.0]
+
+    same = base.copy()
+    assert base == same
+    assert not (base != same)  # noqa: SIM202
+
+    changed = base.copy()
+    changed.view()[2] += 1.0
+    assert base != changed
+    assert not (base == changed)  # noqa: SIM201
+
+    # NaN never compares equal to anything, matching histogram::operator==
+    nan_a = base.copy()
+    nan_a.view()[1] = np.nan
+    nan_b = nan_a.copy()
+    assert nan_a != nan_b
+    assert nan_a._hist != nan_b._hist
+
+    # +inf compares equal to +inf and -0.0 to +0.0
+    inf_a = base.copy()
+    inf_a.view()[1] = np.inf
+    assert inf_a == inf_a.copy()
+
+    zero_a = base.copy()
+    zero_a.view()[0] = 0.0
+    zero_b = zero_a.copy()
+    zero_b.view()[0] = -0.0
+    assert zero_a == zero_b
+
+    # A different rank or storage type is simply not equal
+    other_rank = bh.Histogram(bh.axis.Regular(4, 0, 1), storage=bh.storage.Double())
+    assert base != other_rank
+    assert not (base == other_rank)  # noqa: SIM201
+    assert base != bh.storage.Double()
+    assert base != object()
+    assert not (base == object())  # noqa: SIM201
+
+
+def test_variable_axis_equality_large():
+    edges = np.linspace(0.0, 1.0, 200_001)
+    a = bh.axis.Variable(edges)
+    b = bh.axis.Variable(edges)
+    assert a == b
+    assert not (a != b)  # noqa: SIM202
+
+    shifted = np.array(edges)
+    shifted[-1] = np.nextafter(shifted[-1], np.inf)
+    c = bh.axis.Variable(shifted)
+    assert a != c
+    assert not (a == c)  # noqa: SIM201

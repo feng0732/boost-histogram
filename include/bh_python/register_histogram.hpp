@@ -9,6 +9,7 @@
 
 #include <bh_python/accumulators/ostream.hpp>
 #include <bh_python/axis.hpp>
+#include <bh_python/fast_compare.hpp>
 #include <bh_python/fill.hpp>
 #include <bh_python/histogram.hpp>
 #include <bh_python/make_pickle.hpp>
@@ -61,20 +62,20 @@ auto register_histogram(py::module& m, const char* name, const char* desc) {
         .def(py::self += py::self)
 
         .def("__eq__",
-             [](const histogram_t& self, const py::object& other) {
-                 try {
-                     return self == py::cast<histogram_t>(other);
-                 } catch(const py::cast_error&) {
+             [](const histogram_t& self, const py::object& other) -> bool {
+                 if(!py::isinstance<histogram_t>(other)) {
                      return false;
                  }
+                 const auto& other_hist = py::cast<const histogram_t&>(other);
+                 return fast_compare::histogram_equal(self, other_hist);
              })
         .def("__ne__",
-             [](const histogram_t& self, const py::object& other) {
-                 try {
-                     return self != py::cast<histogram_t>(other);
-                 } catch(const py::cast_error&) {
+             [](const histogram_t& self, const py::object& other) -> bool {
+                 if(!py::isinstance<histogram_t>(other)) {
                      return true;
                  }
+                 const auto& other_hist = py::cast<const histogram_t&>(other);
+                 return !fast_compare::histogram_equal(self, other_hist);
              })
 
         .def_property_readonly_static(
@@ -117,6 +118,20 @@ auto register_histogram(py::module& m, const char* name, const char* desc) {
                     unchecked_set(tup, ++i, axis::edges(ax, flow, true));
                 });
 
+                return tup;
+            },
+            "flow"_a = false)
+
+        // Only the NumPy-style edges, without the bin contents. Used by
+        // Histogram.to_numpy, which reads the contents through `view`/`values`
+        // and so avoids copying the whole storage here.
+        .def(
+            "_numpy_edges",
+            [](histogram_t& h, bool flow) {
+                py::tuple tup(h.rank());
+                h.for_each_axis([&tup, flow, i = 0U](const auto& ax) mutable {
+                    unchecked_set(tup, i++, axis::edges(ax, flow, true));
+                });
                 return tup;
             },
             "flow"_a = false)
@@ -255,20 +270,20 @@ auto inline register_histogram<bh::multi_cell<double>>(py::module& m,
         .def(py::self += py::self)
 
         .def("__eq__",
-             [](const histogram_t& self, const py::object& other) {
-                 try {
-                     return self == py::cast<histogram_t>(other);
-                 } catch(const py::cast_error&) {
+             [](const histogram_t& self, const py::object& other) -> bool {
+                 if(!py::isinstance<histogram_t>(other)) {
                      return false;
                  }
+                 const auto& other_hist = py::cast<const histogram_t&>(other);
+                 return fast_compare::histogram_equal(self, other_hist);
              })
         .def("__ne__",
-             [](const histogram_t& self, const py::object& other) {
-                 try {
-                     return self != py::cast<histogram_t>(other);
-                 } catch(const py::cast_error&) {
+             [](const histogram_t& self, const py::object& other) -> bool {
+                 if(!py::isinstance<histogram_t>(other)) {
                      return true;
                  }
+                 const auto& other_hist = py::cast<const histogram_t&>(other);
+                 return !fast_compare::histogram_equal(self, other_hist);
              })
 
         .def_property_readonly_static(
@@ -311,6 +326,20 @@ auto inline register_histogram<bh::multi_cell<double>>(py::module& m,
                     unchecked_set(tup, ++i, axis::edges(ax, flow, true));
                 });
 
+                return tup;
+            },
+            "flow"_a = false)
+
+        // Only the NumPy-style edges, without the bin contents. Used by
+        // Histogram.to_numpy, which reads the contents through `view`/`values`
+        // and so avoids copying the whole storage here.
+        .def(
+            "_numpy_edges",
+            [](histogram_t& h, bool flow) {
+                py::tuple tup(h.rank());
+                h.for_each_axis([&tup, flow, i = 0U](const auto& ax) mutable {
+                    unchecked_set(tup, i++, axis::edges(ax, flow, true));
+                });
                 return tup;
             },
             "flow"_a = false)

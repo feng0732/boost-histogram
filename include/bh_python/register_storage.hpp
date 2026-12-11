@@ -7,6 +7,7 @@
 
 #include <bh_python/pybind11.hpp>
 
+#include <bh_python/fast_compare.hpp>
 #include <bh_python/make_pickle.hpp>
 #include <bh_python/storage.hpp>
 
@@ -17,20 +18,18 @@ py::class_<A> register_storage(py::module& m, const char* name, const char* desc
 
     storage.def(py::init<>())
         .def("__eq__",
-             [](const A& self, const py::object& other) {
-                 try {
-                     return self == py::cast<A>(other);
-                 } catch(const py::cast_error&) {
+             [](const A& self, const py::object& other) -> bool {
+                 if(!py::isinstance<A>(other)) {
                      return false;
                  }
+                 return fast_compare::storage_equal(self, py::cast<const A&>(other));
              })
         .def("__ne__",
-             [](const A& self, const py::object& other) {
-                 try {
-                     return self != py::cast<A>(other);
-                 } catch(const py::cast_error&) {
+             [](const A& self, const py::object& other) -> bool {
+                 if(!py::isinstance<A>(other)) {
                      return true;
                  }
+                 return !fast_compare::storage_equal(self, py::cast<const A&>(other));
              })
         .def(make_pickle<A>())
         .def("__copy__", [](const A& self) { return A(self); })
@@ -50,20 +49,18 @@ py::class_<storage::unlimited> inline register_storage(py::module& m,
 
     storage.def(py::init<>())
         .def("__eq__",
-             [](const A& self, const py::object& other) {
-                 try {
-                     return self == py::cast<A>(other);
-                 } catch(const py::cast_error&) {
+             [](const A& self, const py::object& other) -> bool {
+                 if(!py::isinstance<A>(other)) {
                      return false;
                  }
+                 return fast_compare::storage_equal(self, py::cast<const A&>(other));
              })
         .def("__ne__",
-             [](const A& self, const py::object& other) {
-                 try {
-                     return !(self == py::cast<A>(other));
-                 } catch(const py::cast_error&) {
+             [](const A& self, const py::object& other) -> bool {
+                 if(!py::isinstance<A>(other)) {
                      return true;
                  }
+                 return !fast_compare::storage_equal(self, py::cast<const A&>(other));
              })
         .def(make_pickle<A>())
         .def("__copy__", [](const A& self) { return A(self); })
@@ -83,20 +80,18 @@ py::class_<storage::multi_cell> inline register_storage(py::module& m,
 
     storage.def(py::init<int>(), py::arg("k") = 0)
         .def("__eq__",
-             [](const A& self, const py::object& other) {
-                 try {
-                     return self == py::cast<A>(other);
-                 } catch(const py::cast_error&) {
+             [](const A& self, const py::object& other) -> bool {
+                 if(!py::isinstance<A>(other)) {
                      return false;
                  }
+                 return fast_compare::storage_equal(self, py::cast<const A&>(other));
              })
         .def("__ne__",
-             [](const A& self, const py::object& other) {
-                 try {
-                     return !(self == py::cast<A>(other));
-                 } catch(const py::cast_error&) {
+             [](const A& self, const py::object& other) -> bool {
+                 if(!py::isinstance<A>(other)) {
                      return true;
                  }
+                 return !fast_compare::storage_equal(self, py::cast<const A&>(other));
              })
         .def(make_pickle<A>())
         .def("__copy__", [](const A& self) { return A(self); })

@@ -385,3 +385,34 @@ def test_pick_multiaxis():
     assert h[[1, 2], [1, 0], sum, bh.loc("f")].sum() == 1
 
     assert mini.values() == approx(np.array(((0, 1), (0, 0))))
+
+
+def test_to_numpy_contents_match_values_and_view():
+    h = bh.Histogram(
+        bh.axis.Regular(4, 0, 1),
+        bh.axis.Variable([0, 0.5, 1]),
+        storage=bh.storage.Weight(),
+    )
+    h.fill([0.1, 0.7, 0.2], [0.25, 0.75, 0.9])
+
+    hist, e1, e2 = h.to_numpy()
+    view_hist, v1, v2 = h.to_numpy(view=True)
+    dd_hist, (d1, d2) = h.to_numpy(dd=True)
+
+    assert_array_equal(hist, h.values())
+    assert_array_equal(view_hist.value, h.values())
+    assert_array_equal(view_hist.variance, h.variances())
+    assert_array_equal(dd_hist, hist)
+
+    assert_allclose(e1, [0.0, 0.25, 0.5, 0.75, 1.0])
+    assert_array_equal(v1, e1)
+    assert_array_equal(d1, e1)
+    assert_allclose(e2, [0.0, 0.5, 1.0])
+    assert_array_equal(v2, e2)
+    assert_array_equal(d2, e2)
+
+    # Flow edges include the under/overflow bounds; the inner bins match.
+    flow_hist, fe1, fe2 = h.to_numpy(flow=True)
+    assert_array_equal(flow_hist[1:-1, 1:-1], hist)
+    assert fe1.shape == (e1.size + 2,)
+    assert fe2.shape == (e2.size + 2,)

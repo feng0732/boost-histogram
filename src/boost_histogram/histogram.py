@@ -1226,10 +1226,12 @@ class Histogram(typing.Generic[S]):
             The edges for each dimension
         """
 
-        hist, *edges = self._hist.to_numpy(flow)
+        edges = self._hist._numpy_edges(flow)
+        # Use the existing view, which aliases the storage instead of copying
+        # the (possibly very large) buffer.
         hist = self.view(flow=flow) if view else self.values(flow=flow)
 
-        return (hist, edges) if dd else (hist, *edges)  # type: ignore[return-value]
+        return (hist, edges) if dd else (hist, *edges)
 
     def copy(self, *, deep: bool = True) -> Self:
         """

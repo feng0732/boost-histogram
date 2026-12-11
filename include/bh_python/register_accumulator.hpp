@@ -35,20 +35,18 @@ py::class_<A> register_accumulator(py::module acc, Args&&... args) {
 
         .def(py::self += py::self)
         .def("__eq__",
-             [](const A& self, const py::object& other) {
-                 try {
-                     return self == py::cast<A>(other);
-                 } catch(const py::cast_error&) {
+             [](const A& self, const py::object& other) -> bool {
+                 if(!py::isinstance<A>(other)) {
                      return false;
                  }
+                 return self == py::cast<const A&>(other);
              })
         .def("__ne__",
-             [](const A& self, const py::object& other) {
-                 try {
-                     return self != py::cast<A>(other);
-                 } catch(const py::cast_error&) {
+             [](const A& self, const py::object& other) -> bool {
+                 if(!py::isinstance<A>(other)) {
                      return true;
                  }
+                 return self != py::cast<const A&>(other);
              })
 
         .def(py::self *= double())

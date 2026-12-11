@@ -9,6 +9,7 @@
 
 #include <bh_python/array_like.hpp>
 #include <bh_python/axis.hpp>
+#include <bh_python/fast_compare.hpp>
 #include <bh_python/fill.hpp>
 #include <bh_python/make_pickle.hpp>
 
@@ -139,20 +140,18 @@ py::class_<A> register_axis(py::module& m, Args&&... args) {
     ax.def("__repr__", &shift_to_string<A>)
 
         .def("__eq__",
-             [](const A& self, const py::object& other) {
-                 try {
-                     return self == py::cast<A>(other);
-                 } catch(const py::cast_error&) {
+             [](const A& self, const py::object& other) -> bool {
+                 if(!py::isinstance<A>(other)) {
                      return false;
                  }
+                 return fast_compare::axis_equal(self, py::cast<const A&>(other));
              })
         .def("__ne__",
-             [](const A& self, const py::object& other) {
-                 try {
-                     return self != py::cast<A>(other);
-                 } catch(const py::cast_error&) {
+             [](const A& self, const py::object& other) -> bool {
+                 if(!py::isinstance<A>(other)) {
                      return true;
                  }
+                 return !fast_compare::axis_equal(self, py::cast<const A&>(other));
              })
 
         .def_property_readonly("traits_underflow",
