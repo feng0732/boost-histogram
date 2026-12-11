@@ -9,6 +9,7 @@
 
 #include <bh_python/accumulators/ostream.hpp>
 #include <bh_python/axis.hpp>
+#include <bh_python/bulk_ops.hpp>
 #include <bh_python/fill.hpp>
 #include <bh_python/histogram.hpp>
 #include <bh_python/make_pickle.hpp>
@@ -44,12 +45,20 @@ auto register_histogram(py::module& m, const char* name, const char* desc) {
 
         .def("rank", &histogram_t::rank)
         .def("size", &histogram_t::size)
-        .def("reset", &histogram_t::reset)
+        // The clear loop only touches the raw storage buffer; release the GIL
+        // so several Python threads clearing independent histograms scale.
+        .def("reset",
+             [](histogram_t& self) { bh_python::bulk_ops::reset_histogram(self); })
 
-        .def("__copy__", [](const histogram_t& self) { return histogram_t(self); })
+        // GIL-safe bulk copy: axis metadata handles are copied with the GIL
+        // held, the large storage buffer is duplicated without it.
+        .def("__copy__",
+             [](const histogram_t& self) {
+                 return bh_python::bulk_ops::copy_histogram(self);
+             })
         .def("__deepcopy__",
              [](const histogram_t& self, const py::object& memo) {
-                 auto* a               = new histogram_t(self);
+                 auto* a               = bh_python::bulk_ops::copy_histogram(self);
                  py::module const copy = py::module::import("copy");
                  for(unsigned i = 0; i < a->rank(); i++) {
                      bh::unsafe_access::axis(*a, i).metadata()
@@ -58,7 +67,12 @@ auto register_histogram(py::module& m, const char* name, const char* desc) {
                  return a;
              })
 
-        .def(py::self += py::self)
+        // Equal-axis fast path runs the cell-wise loop with the GIL released;
+        // non-equal axes keep the original boost merge/validation behavior.
+        .def("__iadd__",
+             [](histogram_t& self, const histogram_t& other) -> histogram_t& {
+                 return bh_python::bulk_ops::iadd(self, other);
+             })
 
         .def("__eq__",
              [](const histogram_t& self, const py::object& other) {
@@ -97,9 +111,9 @@ auto register_histogram(py::module& m, const char* name, const char* desc) {
     def_optionally(hist,
                    bh::detail::has_operator_rmul<histogram_t, histogram_t>{},
                    py::self *= py::self);
-    def_optionally(hist,
-                   bh::detail::has_operator_rsub<histogram_t, histogram_t>{},
-                   py::self -= py::self);
+    // Subtraction gets the GIL-parallel bulk loop; the SFINAE registrar only
+    // binds it for storages that support histogram subtraction.
+    bh_python::bulk_ops::register_isub(hist);
 #ifdef __clang__
 #pragma GCC diagnostic pop
 #endif
@@ -231,7 +245,8 @@ auto inline register_histogram<bh::multi_cell<double>>(py::module& m,
              [](const histogram_t& self) {
                  return bh::unsafe_access::storage(self).nelem();
              })
-        .def("reset", &histogram_t::reset)
+        .def("reset",
+             [](histogram_t& self) { bh_python::bulk_ops::reset_histogram(self); })
 
         // Reset number of cells per bin after recreation of histogram because number
         // of cells can (?) not be passed to the creation of the new histogram. Set it
@@ -240,10 +255,13 @@ auto inline register_histogram<bh::multi_cell<double>>(py::module& m,
              [](histogram_t& self, const std::size_t nelem) {
                  bh::unsafe_access::storage(self).reset_nelem(nelem);
              })
-        .def("__copy__", [](const histogram_t& self) { return histogram_t(self); })
+        .def("__copy__",
+             [](const histogram_t& self) {
+                 return bh_python::bulk_ops::copy_histogram(self);
+             })
         .def("__deepcopy__",
              [](const histogram_t& self, const py::object& memo) {
-                 auto* a               = new histogram_t(self);
+                 auto* a               = bh_python::bulk_ops::copy_histogram(self);
                  const py::module copy = py::module::import("copy");
                  for(unsigned i = 0; i < a->rank(); i++) {
                      bh::unsafe_access::axis(*a, i).metadata()
@@ -252,7 +270,10 @@ auto inline register_histogram<bh::multi_cell<double>>(py::module& m,
                  return a;
              })
 
-        .def(py::self += py::self)
+        .def("__iadd__",
+             [](histogram_t& self, const histogram_t& other) -> histogram_t& {
+                 return bh_python::bulk_ops::iadd(self, other);
+             })
 
         .def("__eq__",
              [](const histogram_t& self, const py::object& other) {
@@ -291,9 +312,9 @@ auto inline register_histogram<bh::multi_cell<double>>(py::module& m,
     def_optionally(hist,
                    bh::detail::has_operator_rmul<histogram_t, histogram_t>{},
                    py::self *= py::self);
-    def_optionally(hist,
-                   bh::detail::has_operator_rsub<histogram_t, histogram_t>{},
-                   py::self -= py::self);
+    // Subtraction gets the GIL-parallel bulk loop; the SFINAE registrar only
+    // binds it for storages that support histogram subtraction.
+    bh_python::bulk_ops::register_isub(hist);
 #ifdef __clang__
 #pragma GCC diagnostic pop
 #endif
